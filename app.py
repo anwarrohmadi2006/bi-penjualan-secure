@@ -13,6 +13,196 @@ st.set_page_config(
     layout="wide",
 )
 
+COLOR_PALETTE = [
+    "#4f46e5",  # Indigo
+    "#06b6d4",  # Cyan
+    "#10b981",  # Emerald
+    "#f59e0b",  # Amber
+    "#f43f5e",  # Rose
+    "#8b5cf6",  # Violet
+]
+
+HEATMAP_SCALE = [
+    [0.0, "#eef2ff"],
+    [0.35, "#818cf8"],
+    [0.7, "#4f46e5"],
+    [1.0, "#06b6d4"],
+]
+
+
+def inject_custom_css() -> None:
+    st.markdown(
+        """
+        <style>
+        /* Layout spacing */
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2.5rem;
+        }
+
+        /* Hero Gradient Banner */
+        .hero-banner {
+            background: linear-gradient(135deg, #312e81 0%, #4f46e5 52%, #06b6d4 100%);
+            padding: 1.75rem 2rem;
+            border-radius: 16px;
+            color: #ffffff;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 10px 25px -5px rgba(79, 70, 229, 0.28);
+        }
+        .hero-badge {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.18);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #ffffff;
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            padding: 0.25rem 0.75rem;
+            border-radius: 999px;
+            margin-bottom: 0.65rem;
+        }
+        .hero-title {
+            font-size: 2rem;
+            font-weight: 800;
+            margin: 0;
+            line-height: 1.2;
+            letter-spacing: -0.02em;
+            color: #ffffff;
+        }
+        .hero-subtitle {
+            font-size: 0.95rem;
+            margin: 0.45rem 0 0 0;
+            color: rgba(255, 255, 255, 0.9);
+            font-weight: 400;
+        }
+
+        /* KPI Metric Cards */
+        .kpi-card {
+            background: #ffffff;
+            border-radius: 14px;
+            padding: 1.2rem 1.4rem;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+            border: 1px solid #e2e8f0;
+            border-left-width: 5px;
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+        .kpi-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+        }
+        .kpi-indigo { border-left-color: #4f46e5; }
+        .kpi-cyan { border-left-color: #06b6d4; }
+        .kpi-emerald { border-left-color: #10b981; }
+        .kpi-label {
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+            margin-bottom: 0.35rem;
+        }
+        .kpi-value {
+            font-size: 1.75rem;
+            font-weight: 800;
+            color: #0f172a;
+            line-height: 1.2;
+            letter-spacing: -0.02em;
+        }
+
+        /* Login Card */
+        .login-header {
+            background: linear-gradient(135deg, #312e81 0%, #4f46e5 55%, #06b6d4 100%);
+            padding: 1.5rem 1.75rem;
+            border-radius: 16px 16px 0 0;
+            color: #ffffff;
+            text-align: center;
+            margin-bottom: -1rem;
+            box-shadow: 0 8px 20px rgba(79, 70, 229, 0.22);
+        }
+        .login-header h2 {
+            margin: 0;
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: #ffffff;
+        }
+        .login-header p {
+            margin: 0.4rem 0 0 0;
+            font-size: 0.88rem;
+            color: rgba(255, 255, 255, 0.9);
+        }
+        [data-testid="stForm"] {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 0 0 16px 16px;
+            padding: 1.75rem 1.75rem 1.5rem 1.75rem;
+            box-shadow: 0 10px 25px rgba(15, 23, 42, 0.07);
+        }
+
+        /* Tabs Styling */
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 0.5rem;
+            background: #eef2ff;
+            padding: 0.35rem;
+            border-radius: 12px;
+            border: 1px solid #e0e7ff;
+        }
+        .stTabs [data-baseweb="tab"] {
+            border-radius: 9px;
+            padding: 0.55rem 1.15rem;
+            font-weight: 600;
+            color: #475569;
+            border: none;
+            background: transparent;
+        }
+        .stTabs [aria-selected="true"] {
+            background: #ffffff !important;
+            color: #4f46e5 !important;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.14);
+        }
+        .stTabs [data-baseweb="tab-highlight"] {
+            display: none;
+        }
+
+        /* Sidebar polish */
+        [data-testid="stSidebar"] {
+            border-right: 1px solid #e0e7ff;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def apply_chart_theme(fig: go.Figure, height: int = 350, margin: dict | None = None) -> go.Figure:
+    fig.update_layout(
+        height=height,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#ffffff",
+        font=dict(family="sans-serif", color="#0f172a", size=12),
+        hoverlabel=dict(
+            bgcolor="#0f172a",
+            font_size=12,
+            font_color="#ffffff",
+            bordercolor="#4f46e5",
+        ),
+        margin=margin or dict(l=12, r=16, t=28, b=16),
+    )
+    fig.update_xaxes(
+        showgrid=False,
+        linecolor="#e2e8f0",
+        tickfont=dict(color="#334155"),
+    )
+    fig.update_yaxes(
+        gridcolor="#f1f5f9",
+        zerolinecolor="#cbd5e1",
+        tickfont=dict(color="#334155"),
+    )
+    return fig
+
+
+inject_custom_css()
+
 
 # ==================== LAYER 3: PASSWORD GATE ====================
 def check_password() -> bool:
@@ -23,19 +213,28 @@ def check_password() -> bool:
     if st.session_state.get("authenticated", False):
         return True
 
-    st.title("🔐 Login Dashboard Penjualan")
-    st.caption("Akses terbatas — masukkan kata sandi untuk memuat data dari Google Sheets.")
+    _, center_col, _ = st.columns([1, 1.35, 1])
+    with center_col:
+        st.markdown(
+            """
+            <div class="login-header">
+                <h2>🔐 Login Dashboard Penjualan</h2>
+                <p>Akses terbatas — masukkan kata sandi untuk memuat data dari Google Sheets.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    with st.form("login_form"):
-        pw_input = st.text_input("Kata Sandi", type="password")
-        submitted = st.form_submit_button("Masuk")
+        with st.form("login_form"):
+            pw_input = st.text_input("Kata Sandi", type="password", placeholder="Masukkan kata sandi...")
+            submitted = st.form_submit_button("Masuk", type="primary", width="stretch")
 
-    if submitted:
-        if hmac.compare_digest(pw_input, str(expected_pw)):
-            st.session_state["authenticated"] = True
-            st.rerun()
-        else:
-            st.error("Kata sandi salah.")
+        if submitted:
+            if hmac.compare_digest(pw_input, str(expected_pw)):
+                st.session_state["authenticated"] = True
+                st.rerun()
+            else:
+                st.error("Kata sandi salah.")
 
     return False
 
@@ -95,8 +294,16 @@ def main() -> None:
     if not check_password():
         st.stop()
 
-    st.title("📊 Dashboard Penjualan")
-    st.caption("Arsitektur BI Kimball Aman: Google Sheets (Privat) → Apps Script (doPost + Token) → Streamlit")
+    st.markdown(
+        """
+        <div class="hero-banner">
+            <div class="hero-badge">Secure Kimball BI Pipeline</div>
+            <h1 class="hero-title">📊 Dashboard Penjualan</h1>
+            <p class="hero-subtitle">Arsitektur BI Kimball Aman: Google Sheets (Privat) → Apps Script (doPost + Token) → Streamlit</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     with st.sidebar:
         st.header("🔄 Sinkronisasi Data")
@@ -170,9 +377,34 @@ def main() -> None:
     total_penjualan = df["Total Penjualan"].sum()
     total_terjual = int(df["Jumlah Terjual"].sum())
     jumlah_transaksi = len(df)
-    k1.metric("Total Penjualan", format_rupiah(total_penjualan))
-    k2.metric("Total Unit Terjual", f"{total_terjual:,}".replace(",", "."))
-    k3.metric("Jumlah Transaksi", f"{jumlah_transaksi:,}".replace(",", "."))
+
+    k1.markdown(
+        f"""
+        <div class="kpi-card kpi-indigo">
+            <div class="kpi-label">💰 Total Penjualan</div>
+            <div class="kpi-value">{format_rupiah(total_penjualan)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    k2.markdown(
+        f"""
+        <div class="kpi-card kpi-cyan">
+            <div class="kpi-label">📦 Total Unit Terjual</div>
+            <div class="kpi-value">{f"{total_terjual:,}".replace(",", ".")}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    k3.markdown(
+        f"""
+        <div class="kpi-card kpi-emerald">
+            <div class="kpi-label">🧾 Jumlah Transaksi</div>
+            <div class="kpi-value">{f"{jumlah_transaksi:,}".replace(",", ".")}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     st.divider()
 
@@ -216,12 +448,14 @@ def main() -> None:
                     text="Penjualan (Juta)",
                 )
                 fig1.update_traces(
-                    line_color="#4389cc",
+                    line=dict(color="#4f46e5", width=3),
+                    marker=dict(size=8, color="#4f46e5", line=dict(width=2, color="#ffffff")),
                     fill="tozeroy",
-                    fillcolor="rgba(67,137,204,0.12)",
+                    fillcolor="rgba(79,70,229,0.14)",
                     texttemplate="%{text:.1f}",
                     textposition="top center",
                     cliponaxis=False,
+                    hovertemplate="<b>%{x}</b><br>Penjualan: Rp %{y:.1f} Juta<extra></extra>",
                 )
             else:
                 grp_col = "Nama_Cabang" if mode_tren == "Per Cabang" else "Kategori"
@@ -238,15 +472,21 @@ def main() -> None:
                     y="Penjualan (Juta)",
                     color=grp_col,
                     markers=True,
+                    color_discrete_sequence=COLOR_PALETTE,
+                )
+                fig1.update_traces(
+                    line=dict(width=2.5),
+                    marker=dict(size=7, line=dict(width=1.5, color="#ffffff")),
+                    hovertemplate="<b>%{fullData.name}</b><br>%{x}: Rp %{y:.1f} Juta<extra></extra>",
                 )
             fig1.update_layout(
-                height=350,
                 xaxis_title=None,
                 yaxis_title="Juta Rp",
                 hovermode="x unified",
-                margin=dict(l=10, r=15, t=25, b=15),
                 yaxis_rangemode="tozero",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             )
+            apply_chart_theme(fig1, height=350)
             st.plotly_chart(fig1, width="stretch")
 
         with c2:
@@ -258,19 +498,22 @@ def main() -> None:
                 y="Penjualan (Juta)",
                 color="Kategori",
                 text="Penjualan (Juta)",
+                color_discrete_sequence=COLOR_PALETTE,
             )
             fig2.update_traces(
                 texttemplate="%{text:.1f}",
                 textposition="outside",
                 cliponaxis=False,
+                marker_line_width=0,
+                hovertemplate="<b>%{x}</b><br>Kategori: %{fullData.name}<br>Penjualan: Rp %{y:.1f} Juta<extra></extra>",
             )
             fig2.update_layout(
-                height=350,
                 xaxis_title=None,
                 yaxis_title="Juta Rp",
-                margin=dict(l=10, r=15, t=25, b=15),
                 yaxis_rangemode="tozero",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             )
+            apply_chart_theme(fig2, height=350)
             st.plotly_chart(fig2, width="stretch")
 
         st.divider()
@@ -285,9 +528,14 @@ def main() -> None:
                 path=["Nama_Cabang", "Kategori", "Nama Produk"],
                 values="Total Penjualan",
                 color="Nama_Cabang",
+                color_discrete_sequence=COLOR_PALETTE,
             )
-            fig_sun.update_traces(textinfo="label+percent parent")
-            fig_sun.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+            fig_sun.update_traces(
+                textinfo="label+percent parent",
+                marker=dict(line=dict(color="#ffffff", width=1.5)),
+                hovertemplate="<b>%{label}</b><br>Penjualan: Rp %{value:,.0f}<br>Kontribusi: %{percentParent:.1%}<extra></extra>",
+            )
+            apply_chart_theme(fig_sun, height=380, margin=dict(l=10, r=10, t=20, b=10))
             st.plotly_chart(fig_sun, width="stretch")
 
         with c4:
@@ -307,10 +555,13 @@ def main() -> None:
                 pivot_df,
                 text_auto=".1f",
                 aspect="auto",
-                color_continuous_scale="Blues",
+                color_continuous_scale=HEATMAP_SCALE,
                 labels=dict(x="Produk", y="Cabang", color="Juta Rp"),
             )
-            fig_heat.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+            fig_heat.update_traces(
+                hovertemplate="<b>%{y} — %{x}</b><br>Penjualan: Rp %{z:.1f} Juta<extra></extra>",
+            )
+            apply_chart_theme(fig_heat, height=380, margin=dict(l=10, r=10, t=20, b=10))
             st.plotly_chart(fig_heat, width="stretch")
 
         st.divider()
@@ -326,7 +577,8 @@ def main() -> None:
                     x=bulanan["Bulan_Label"],
                     y=bulanan["Jumlah Terjual"],
                     name="Unit Terjual",
-                    marker_color="rgba(67,137,204,0.45)",
+                    marker=dict(color="rgba(6,182,212,0.55)", line=dict(color="#06b6d4", width=1)),
+                    hovertemplate="<b>%{x}</b><br>Unit Terjual: %{y:,.0f}<extra></extra>",
                 ),
                 secondary_y=False,
             )
@@ -336,18 +588,19 @@ def main() -> None:
                     y=bulanan["Penjualan (Juta)"],
                     name="Omzet (Juta Rp)",
                     mode="lines+markers",
-                    line=dict(color="#e11d48", width=3),
+                    line=dict(color="#f43f5e", width=3),
+                    marker=dict(size=8, color="#f43f5e", line=dict(width=2, color="#ffffff")),
+                    hovertemplate="<b>%{x}</b><br>Omzet: Rp %{y:.1f} Juta<extra></extra>",
                 ),
                 secondary_y=True,
             )
-            fig_combo.update_yaxes(title_text="Unit", secondary_y=False)
-            fig_combo.update_yaxes(title_text="Juta Rp", secondary_y=True)
+            fig_combo.update_yaxes(title_text="Unit", secondary_y=False, showgrid=True, gridcolor="#f1f5f9")
+            fig_combo.update_yaxes(title_text="Juta Rp", secondary_y=True, showgrid=False)
             fig_combo.update_layout(
-                height=350,
                 hovermode="x unified",
-                legend=dict(orientation="h", y=1.12),
-                margin=dict(l=10, r=10, t=30, b=15),
+                legend=dict(orientation="h", y=1.12, xanchor="right", x=1),
             )
+            apply_chart_theme(fig_combo, height=350, margin=dict(l=10, r=10, t=34, b=15))
             st.plotly_chart(fig_combo, width="stretch")
 
         with c6:
@@ -363,18 +616,22 @@ def main() -> None:
                     x="Bulan_Label",
                     y="MoM (%)",
                     color="Warna",
-                    color_discrete_map={"Naik": "#059669", "Turun": "#dc2626"},
+                    color_discrete_map={"Naik": "#10b981", "Turun": "#f43f5e"},
                     text="MoM (%)",
                 )
-                fig_mom.update_traces(texttemplate="%{text:+.1f}%", textposition="outside", cliponaxis=False)
-                fig_mom.add_hline(y=0, line_color="#64748b", line_width=1)
+                fig_mom.update_traces(
+                    texttemplate="%{text:+.1f}%",
+                    textposition="outside",
+                    cliponaxis=False,
+                    hovertemplate="<b>%{x}</b><br>Pertumbuhan MoM: %{y:+.1f}%<extra></extra>",
+                )
+                fig_mom.add_hline(y=0, line_color="#94a3b8", line_width=1.2)
                 fig_mom.update_layout(
-                    height=350,
                     xaxis_title=None,
                     yaxis_title="Perubahan (%)",
                     showlegend=False,
-                    margin=dict(l=10, r=10, t=30, b=15),
                 )
+                apply_chart_theme(fig_mom, height=350, margin=dict(l=10, r=10, t=30, b=15))
                 st.plotly_chart(fig_mom, width="stretch")
 
     with tab_data:
