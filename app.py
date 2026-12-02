@@ -1,4 +1,5 @@
 import hmac
+import warnings
 
 import pandas as pd
 import plotly.express as px
@@ -6,6 +7,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import requests
 import streamlit as st
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 st.set_page_config(
     page_title="Dashboard Penjualan (Secure BI)",
@@ -290,6 +292,52 @@ def format_rupiah(value: float) -> str:
     return f"Rp {format_angka(value)}"
 
 
+def run_sarima_forecast(
+    series: pd.Series,
+    steps: int = 3,
+    alpha: float = 0.05,
+) -> tuple[pd.DataFrame, str]:
+    """Fit SARIMAX model on monthly series and return forecast DataFrame + model label."""
+    y = pd.to_numeric(series, errors="coerce").dropna().reset_index(drop=True)
+    if len(y) >= 12:
+        order = (1, 1, 0)
+        seasonal_order = (0, 1, 1, 12)
+        label = "SARIMA(1,1,0)(0,1,1,12)"
+    elif len(y) >= 6:
+        order = (1, 1, 0)
+        seasonal_order = (0, 0, 0, 0)
+        label = "SARIMA(1,1,0)(0,0,0,0)"
+    else:
+        order = (0, 1, 0)
+        seasonal_order = (0, 0, 0, 0)
+        label = "SARIMA(0,1,0)(0,0,0,0)"
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model = SARIMAX(
+            y,
+            order=order,
+            seasonal_order=seasonal_order,
+            enforce_stationarity=False,
+            enforce_invertibility=False,
+        )
+        res = model.fit(disp=False)
+        fc = res.get_forecast(steps=steps)
+        mean = fc.predicted_mean.clip(lower=0)
+        ci = fc.conf_int(alpha=alpha)
+        lower = ci.iloc[:, 0].clip(lower=0)
+        upper = ci.iloc[:, 1].clip(lower=0)
+
+    out = pd.DataFrame(
+        {
+            "Prediksi": mean.values,
+            "Batas Bawah": lower.values,
+            "Batas Atas": upper.values,
+        }
+    )
+    return out, label
+
+
 def main() -> None:
     if not check_password():
         st.stop()
@@ -408,8 +456,8 @@ def main() -> None:
 
     st.divider()
 
-    tab_viz, tab_data, tab_quarantine = st.tabs(
-        ["📈 Visualisasi", "📋 Data Matang", f"🛡️ Karantina ({len(quarantine)})"]
+    tab_viz, tab_pred, tab_data, tab_quarantine = st.tabs(
+        ["📈 Visualisasi", "🔮 Prediksi (SARIMA)", "📋 Data Matang", f"🛡️ Karantina ({len(quarantine)})"]
     )
 
     with tab_viz:
@@ -633,6 +681,147 @@ def main() -> None:
                 )
                 apply_chart_theme(fig_mom, height=350, margin=dict(l=10, r=10, t=30, b=15))
                 st.plotly_chart(fig_mom, width="stretch")
+
+    with tab_pred:
+        st.subheader("🔮 Prediksi Penjualan (SARIMA)")
+        st.caption(
+            "Forecasting berbasis time-series menggunakan model SARIMAX pada data bulanan terfilter."
+        )
+
+        p_col1, p_col2, p_col3 = st.columns(3)
+        target_metric = p_col1.selectbox(
+            "Target Prediksi",
+            ["Total Penjualan (Juta Rp)", "Jumlah Terjual (Unit)"],
+        )
+        horizon = p_col2.slider("Horizon Prediksi (Bulan)", min_value=1, max_value=6, value=3)
+        ci_level = p_col3.selectbox("Interval Kepercayaan", ["95%", "90%", "80%"], index=0)
+        alpha_map = {"95%": 0.05, "90%": 0.10, "80%": 0.20}
+
+        if len(bulanan) < 3:
+            st.warning("Minimal dibutuhkan 3 bulan data untuk menjalankan prediksi SARIMA.")
+        else:
+            is_omzet = target_metric.startswith("Total Penjualan")
+            y_hist = bulanan["Penjualan (Juta)"] if is_omzet else bulanan["Jumlah Terjual"]
+            unit_label = "Juta Rp" if is_omzet else "Unit"
+
+            try:
+                fc_df, model_label = run_sarima_forecast(
+                    y_hist, steps=horizon, alpha=alpha_map[ci_level]
+                )
+            except Exception as exc:
+                st.error(f"Gagal menjalankan model SARIMA: {exc}")
+                st.stop()
+
+            # Generate future month labels sequentially after the last historical month
+            last_bulan_str = str(bulanan["Bulan"].iloc[-1])
+            try:
+                last_m = int(last_bulan_str.split("-")[0])
+            except ValueError:
+                last_m = len(bulanan)
+            future_labels = []
+            for i in range(1, horizon + 1):
+                m_num = ((last_m - 1 + i) % 12) + 1
+                future_labels.append(BULAN_ID[m_num].split("-")[-1] + " (Pred)")
+            fc_df.insert(0, "Bulan", future_labels)
+
+            # Forecast KPI Cards
+            fk1, fk2, fk3 = st.columns(3)
+            total_fc = fc_df["Prediksi"].sum()
+            avg_fc = fc_df["Prediksi"].mean()
+            last_actual = float(y_hist.iloc[-1])
+            next_fc = float(fc_df["Prediksi"].iloc[0])
+            delta_pct = ((next_fc - last_actual) / last_actual * 100) if last_actual > 0 else 0.0
+
+            fmt_val = (lambda v: f"Rp {v:.2f} Jt") if is_omzet else (lambda v: f"{v:,.0f} Unit".replace(",", "."))
+            fk1.markdown(
+                f"""
+                <div class="kpi-card kpi-indigo">
+                    <div class="kpi-label">🔮 Total Prediksi ({horizon} Bln)</div>
+                    <div class="kpi-value">{fmt_val(total_fc)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            fk2.markdown(
+                f"""
+                <div class="kpi-card kpi-cyan">
+                    <div class="kpi-label">📊 Rata-rata / Bulan</div>
+                    <div class="kpi-value">{fmt_val(avg_fc)}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            fk3.markdown(
+                f"""
+                <div class="kpi-card kpi-emerald">
+                    <div class="kpi-label">📈 Proyeksi Bulan Depan vs Terakhir</div>
+                    <div class="kpi-value">{delta_pct:+.1f}%</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            st.caption(f"Model aktif: **{model_label}** • Confidence Interval: **{ci_level}**")
+
+            # Forecast Plotly Chart
+            fig_fc = go.Figure()
+            fig_fc.add_trace(
+                go.Scatter(
+                    x=bulanan["Bulan_Label"],
+                    y=y_hist,
+                    mode="lines+markers+text",
+                    name="Aktual",
+                    line=dict(color="#4f46e5", width=3),
+                    marker=dict(size=8, color="#4f46e5"),
+                    text=[f"{v:.1f}" if is_omzet else f"{v:,.0f}" for v in y_hist],
+                    textposition="top center",
+                )
+            )
+
+            # Connect last actual point to forecast line smoothly
+            bridge_x = [bulanan["Bulan_Label"].iloc[-1]] + fc_df["Bulan"].tolist()
+            bridge_y = [last_actual] + fc_df["Prediksi"].tolist()
+
+            fig_fc.add_trace(
+                go.Scatter(
+                    x=fc_df["Bulan"].tolist() + fc_df["Bulan"].tolist()[::-1],
+                    y=fc_df["Batas Atas"].tolist() + fc_df["Batas Bawah"].tolist()[::-1],
+                    fill="toself",
+                    fillcolor="rgba(244, 63, 94, 0.14)",
+                    line=dict(color="rgba(255,255,255,0)"),
+                    hoverinfo="skip",
+                    name=f"Interval {ci_level}",
+                )
+            )
+            fig_fc.add_trace(
+                go.Scatter(
+                    x=bridge_x,
+                    y=bridge_y,
+                    mode="lines+markers+text",
+                    name="Prediksi SARIMA",
+                    line=dict(color="#f43f5e", width=3, dash="dash"),
+                    marker=dict(size=9, symbol="diamond", color="#f43f5e"),
+                    text=[""] + [f"{v:.1f}" if is_omzet else f"{v:,.0f}" for v in fc_df["Prediksi"]],
+                    textposition="top center",
+                )
+            )
+            fig_fc.update_layout(
+                xaxis_title=None,
+                yaxis_title=unit_label,
+                hovermode="x unified",
+                legend=dict(orientation="h", y=1.12),
+                yaxis_rangemode="tozero",
+            )
+            apply_chart_theme(fig_fc, height=400, margin=dict(l=10, r=15, t=35, b=15))
+            st.plotly_chart(fig_fc, width="stretch")
+
+            st.subheader("Tabel Hasil Prediksi")
+            display_fc = fc_df.copy()
+            for col in ("Prediksi", "Batas Bawah", "Batas Atas"):
+                display_fc[col] = display_fc[col].map(
+                    (lambda v: f"Rp {v:.2f} Jt") if is_omzet else (lambda v: f"{v:,.0f}".replace(",", "."))
+                )
+            st.dataframe(display_fc, hide_index=True, width="stretch")
 
     with tab_data:
         st.subheader("Detail Penjualan")
