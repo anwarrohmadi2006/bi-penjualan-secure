@@ -1,12 +1,14 @@
 import hmac
 import warnings
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import requests
 import streamlit as st
+from statsmodels.tsa.holtwinters import Holt
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 st.set_page_config(
@@ -292,50 +294,102 @@ def format_rupiah(value: float) -> str:
     return f"Rp {format_angka(value)}"
 
 
-def run_sarima_forecast(
+def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    ss_res = float(np.sum((y_true - y_pred) ** 2))
+    ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
+    r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
+    mae = float(np.mean(np.abs(y_true - y_pred)))
+    nonzero = y_true != 0
+    mape = (
+        float(np.mean(np.abs((y_true[nonzero] - y_pred[nonzero]) / y_true[nonzero])) * 100.0)
+        if np.any(nonzero)
+        else 0.0
+    )
+    return {"r2": r2, "mae": mae, "mape": mape}
+
+
+def run_forecast_model(
     series: pd.Series,
-    steps: int = 3,
+    model_choice: str = "SARIMA",
+    steps: int = 7,
     alpha: float = 0.05,
-) -> tuple[pd.DataFrame, str]:
-    """Fit SARIMAX model on monthly series and return forecast DataFrame + model label."""
+    is_daily: bool = False,
+) -> tuple[pd.DataFrame, np.ndarray, dict, str]:
+    """Fit selected forecasting model and return (forecast_df, fitted_values, metrics, label)."""
     y = pd.to_numeric(series, errors="coerce").dropna().reset_index(drop=True)
-    if len(y) >= 12:
-        order = (1, 1, 0)
-        seasonal_order = (0, 1, 1, 12)
-        label = "SARIMA(1,1,0)(0,1,1,12)"
-    elif len(y) >= 6:
-        order = (1, 1, 0)
-        seasonal_order = (0, 0, 0, 0)
-        label = "SARIMA(1,1,0)(0,0,0,0)"
-    else:
-        order = (0, 1, 0)
-        seasonal_order = (0, 0, 0, 0)
-        label = "SARIMA(0,1,0)(0,0,0,0)"
+    n = len(y)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        model = SARIMAX(
-            y,
-            order=order,
-            seasonal_order=seasonal_order,
-            enforce_stationarity=False,
-            enforce_invertibility=False,
-        )
-        res = model.fit(disp=False)
-        fc = res.get_forecast(steps=steps)
-        mean = fc.predicted_mean.clip(lower=0)
-        ci = fc.conf_int(alpha=alpha)
-        lower = ci.iloc[:, 0].clip(lower=0)
-        upper = ci.iloc[:, 1].clip(lower=0)
+
+        if model_choice == "SARIMA":
+            if is_daily and n >= 14:
+                order, seasonal_order = (0, 0, 0), (0, 1, 1, 7)
+                label = "SARIMA(0,0,0)(0,1,1,7) [Harian]"
+            elif not is_daily and n >= 12:
+                order, seasonal_order = (1, 1, 0), (0, 1, 1, 12)
+                label = "SARIMA(1,1,0)(0,1,1,12) [Bulanan]"
+            elif n >= 6:
+                order, seasonal_order = (1, 1, 0), (0, 0, 0, 0)
+                label = "SARIMA(1,1,0)(0,0,0,0)"
+            else:
+                order, seasonal_order = (0, 1, 0), (0, 0, 0, 0)
+                label = "SARIMA(0,1,0)(0,0,0,0)"
+
+            model = SARIMAX(
+                y,
+                order=order,
+                seasonal_order=seasonal_order,
+                enforce_stationarity=False,
+                enforce_invertibility=False,
+            )
+            res = model.fit(disp=False)
+            fitted = np.clip(res.fittedvalues.values, 0, None)
+            fc = res.get_forecast(steps=steps)
+            mean = fc.predicted_mean.clip(lower=0).values
+            ci = fc.conf_int(alpha=alpha)
+            lower = ci.iloc[:, 0].clip(lower=0).values
+            upper = ci.iloc[:, 1].clip(lower=0).values
+            # Skip first differenced point(s) when computing in-sample metrics
+            start_idx = 1 if n > 2 else 0
+            metrics = compute_metrics(y.values[start_idx:], fitted[start_idx:])
+
+        elif model_choice == "Holt's Linear Trend":
+            res = Holt(y, damped_trend=True).fit(optimized=True)
+            fitted = np.clip(res.fittedvalues.values, 0, None)
+            mean = np.clip(res.forecast(steps).values, 0, None)
+            resid_std = float(np.std(y.values - fitted)) if n > 1 else 0.0
+            z = {0.05: 1.96, 0.10: 1.645, 0.20: 1.28}.get(alpha, 1.96)
+            margin = z * resid_std * np.sqrt(np.arange(1, steps + 1))
+            lower = np.clip(mean - margin, 0, None)
+            upper = mean + margin
+            label = "Holt's Damped Linear Trend"
+            metrics = compute_metrics(y.values, fitted)
+
+        else:  # Regresi Linear
+            x = np.arange(n, dtype=float)
+            slope, intercept = np.polyfit(x, y.values, 1)
+            fitted = np.clip(slope * x + intercept, 0, None)
+            x_future = np.arange(n, n + steps, dtype=float)
+            mean = np.clip(slope * x_future + intercept, 0, None)
+            resid_std = float(np.std(y.values - fitted)) if n > 1 else 0.0
+            z = {0.05: 1.96, 0.10: 1.645, 0.20: 1.28}.get(alpha, 1.96)
+            margin = z * resid_std
+            lower = np.clip(mean - margin, 0, None)
+            upper = mean + margin
+            label = "Regresi Linear (Trend)"
+            metrics = compute_metrics(y.values, fitted)
 
     out = pd.DataFrame(
         {
-            "Prediksi": mean.values,
-            "Batas Bawah": lower.values,
-            "Batas Atas": upper.values,
+            "Prediksi": mean,
+            "Batas Bawah": lower,
+            "Batas Atas": upper,
         }
     )
-    return out, label
+    return out, fitted, metrics, label
 
 
 def main() -> None:
@@ -683,108 +737,173 @@ def main() -> None:
                 st.plotly_chart(fig_mom, width="stretch")
 
     with tab_pred:
-        st.subheader("🔮 Prediksi Penjualan (SARIMA)")
-        st.caption(
-            "Forecasting berbasis time-series menggunakan model SARIMAX pada data bulanan terfilter."
-        )
+        st.subheader("🔮 Prediksi Penjualan (Harian & Bulanan)")
 
-        p_col1, p_col2, p_col3 = st.columns(3)
-        target_metric = p_col1.selectbox(
+        has_daily = False
+        daily_df = pd.DataFrame()
+        if "Tanggal" in df.columns:
+            tmp_dt = pd.to_datetime(df["Tanggal"], errors="coerce")
+            if tmp_dt.notna().sum() >= 3:
+                has_daily = True
+                tmp = df.assign(_dt=tmp_dt).dropna(subset=["_dt"])
+                daily_df = (
+                    tmp.groupby("_dt", as_index=False)
+                    .agg({"Total Penjualan": "sum", "Jumlah Terjual": "sum"})
+                    .sort_values("_dt")
+                )
+                daily_df["Penjualan (Juta)"] = daily_df["Total Penjualan"] / 1_000_000
+                daily_df["Label"] = daily_df["_dt"].dt.strftime("%Y-%m-%d")
+
+        if has_daily:
+            st.caption(
+                f"Mode **Harian** aktif ({len(daily_df)} hari terdeteksi dari kolom `Tanggal`)."
+            )
+        else:
+            st.info(
+                "Kolom `Tanggal` harian belum ada di Google Sheets, sehingga prediksi otomatis memakai agregat bulanan. "
+                "Tambahkan kolom `Tanggal` (format `YYYY-MM-DD`) di `Fakta Penjualan` atau `Dimensi Waktu` lalu klik **Sync ETL** untuk mengaktifkan mode **Harian**."
+            )
+
+        p_col1, p_col2, p_col3, p_col4 = st.columns(4)
+        model_choice = p_col1.selectbox(
+            "Model Prediksi",
+            ["SARIMA", "Holt's Linear Trend", "Regresi Linear"],
+        )
+        target_metric = p_col2.selectbox(
             "Target Prediksi",
             ["Total Penjualan (Juta Rp)", "Jumlah Terjual (Unit)"],
         )
-        horizon = p_col2.slider("Horizon Prediksi (Bulan)", min_value=1, max_value=6, value=3)
-        ci_level = p_col3.selectbox("Interval Kepercayaan", ["95%", "90%", "80%"], index=0)
+        if has_daily:
+            horizon = p_col3.slider("Horizon (Hari)", min_value=1, max_value=30, value=7)
+            period_unit = "Hari"
+        else:
+            horizon = p_col3.slider("Horizon (Bulan)", min_value=1, max_value=6, value=3)
+            period_unit = "Bulan"
+
+        ci_level = p_col4.selectbox("Interval Kepercayaan", ["95%", "90%", "80%"], index=0)
         alpha_map = {"95%": 0.05, "90%": 0.10, "80%": 0.20}
 
-        if len(bulanan) < 3:
-            st.warning("Minimal dibutuhkan 3 bulan data untuk menjalankan prediksi SARIMA.")
+        base_df = daily_df if has_daily else bulanan
+        x_hist_labels = base_df["Label"].tolist() if has_daily else base_df["Bulan_Label"].tolist()
+
+        if len(base_df) < 3:
+            st.warning(f"Minimal dibutuhkan 3 {period_unit.lower()} data untuk menjalankan prediksi.")
         else:
             is_omzet = target_metric.startswith("Total Penjualan")
-            y_hist = bulanan["Penjualan (Juta)"] if is_omzet else bulanan["Jumlah Terjual"]
+            y_hist = base_df["Penjualan (Juta)"] if is_omzet else base_df["Jumlah Terjual"]
             unit_label = "Juta Rp" if is_omzet else "Unit"
 
             try:
-                fc_df, model_label = run_sarima_forecast(
-                    y_hist, steps=horizon, alpha=alpha_map[ci_level]
+                fc_df, fitted_vals, metrics, model_label = run_forecast_model(
+                    y_hist,
+                    model_choice=model_choice,
+                    steps=horizon,
+                    alpha=alpha_map[ci_level],
+                    is_daily=has_daily,
                 )
             except Exception as exc:
-                st.error(f"Gagal menjalankan model SARIMA: {exc}")
+                st.error(f"Gagal menjalankan model {model_choice}: {exc}")
                 st.stop()
 
-            # Generate future month labels sequentially after the last historical month
-            last_bulan_str = str(bulanan["Bulan"].iloc[-1])
-            try:
-                last_m = int(last_bulan_str.split("-")[0])
-            except ValueError:
-                last_m = len(bulanan)
-            future_labels = []
-            for i in range(1, horizon + 1):
-                m_num = ((last_m - 1 + i) % 12) + 1
-                future_labels.append(BULAN_ID[m_num].split("-")[-1] + " (Pred)")
-            fc_df.insert(0, "Bulan", future_labels)
+            if has_daily:
+                last_dt = base_df["_dt"].iloc[-1]
+                future_labels = [
+                    (last_dt + pd.Timedelta(days=i)).strftime("%Y-%m-%d")
+                    for i in range(1, horizon + 1)
+                ]
+                col_time_name = "Tanggal"
+            else:
+                last_bulan_str = str(bulanan["Bulan"].iloc[-1])
+                try:
+                    last_m = int(last_bulan_str.split("-")[0])
+                except ValueError:
+                    last_m = len(bulanan)
+                future_labels = [
+                    BULAN_ID[((last_m - 1 + i) % 12) + 1].split("-")[-1] + " (Pred)"
+                    for i in range(1, horizon + 1)
+                ]
+                col_time_name = "Bulan"
 
-            # Forecast KPI Cards
-            fk1, fk2, fk3 = st.columns(3)
-            total_fc = fc_df["Prediksi"].sum()
-            avg_fc = fc_df["Prediksi"].mean()
-            last_actual = float(y_hist.iloc[-1])
-            next_fc = float(fc_df["Prediksi"].iloc[0])
-            delta_pct = ((next_fc - last_actual) / last_actual * 100) if last_actual > 0 else 0.0
+            fc_df.insert(0, col_time_name, future_labels)
 
-            fmt_val = (lambda v: f"Rp {v:.2f} Jt") if is_omzet else (lambda v: f"{v:,.0f} Unit".replace(",", "."))
-            fk1.markdown(
+            # Evaluation Metrics (R2, MAE, MAPE)
+            m1, m2, m3, m4 = st.columns(4)
+            total_fc = float(fc_df["Prediksi"].sum())
+            fmt_val = (
+                (lambda v: f"Rp {v:.2f} Jt")
+                if is_omzet
+                else (lambda v: f"{v:,.0f} Unit".replace(",", "."))
+            )
+            m1.markdown(
                 f"""
                 <div class="kpi-card kpi-indigo">
-                    <div class="kpi-label">🔮 Total Prediksi ({horizon} Bln)</div>
+                    <div class="kpi-label">📐 R² (Koef. Determinasi)</div>
+                    <div class="kpi-value">{metrics['r2']:.3f}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            m2.markdown(
+                f"""
+                <div class="kpi-card kpi-cyan">
+                    <div class="kpi-label">🎯 MAPE (Error %)</div>
+                    <div class="kpi-value">{metrics['mape']:.1f}%</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            m3.markdown(
+                f"""
+                <div class="kpi-card kpi-emerald">
+                    <div class="kpi-label">📏 MAE</div>
+                    <div class="kpi-value">{fmt_val(metrics['mae'])}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            m4.markdown(
+                f"""
+                <div class="kpi-card kpi-indigo">
+                    <div class="kpi-label">🔮 Total Prediksi ({horizon} {period_unit})</div>
                     <div class="kpi-value">{fmt_val(total_fc)}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            fk2.markdown(
-                f"""
-                <div class="kpi-card kpi-cyan">
-                    <div class="kpi-label">📊 Rata-rata / Bulan</div>
-                    <div class="kpi-value">{fmt_val(avg_fc)}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            fk3.markdown(
-                f"""
-                <div class="kpi-card kpi-emerald">
-                    <div class="kpi-label">📈 Proyeksi Bulan Depan vs Terakhir</div>
-                    <div class="kpi-value">{delta_pct:+.1f}%</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
 
-            st.caption(f"Model aktif: **{model_label}** • Confidence Interval: **{ci_level}**")
+            st.caption(
+                f"Model aktif: **{model_label}** • Granularitas: **{'Harian' if has_daily else 'Bulanan'}** • Confidence Interval: **{ci_level}**"
+            )
 
             # Forecast Plotly Chart
             fig_fc = go.Figure()
             fig_fc.add_trace(
                 go.Scatter(
-                    x=bulanan["Bulan_Label"],
+                    x=x_hist_labels,
                     y=y_hist,
-                    mode="lines+markers+text",
+                    mode="lines+markers",
                     name="Aktual",
                     line=dict(color="#4f46e5", width=3),
-                    marker=dict(size=8, color="#4f46e5"),
-                    text=[f"{v:.1f}" if is_omzet else f"{v:,.0f}" for v in y_hist],
-                    textposition="top center",
+                    marker=dict(size=7, color="#4f46e5"),
+                )
+            )
+            fig_fc.add_trace(
+                go.Scatter(
+                    x=x_hist_labels,
+                    y=fitted_vals,
+                    mode="lines",
+                    name="Fitted (Model)",
+                    line=dict(color="#10b981", width=2, dash="dot"),
                 )
             )
 
-            # Connect last actual point to forecast line smoothly
-            bridge_x = [bulanan["Bulan_Label"].iloc[-1]] + fc_df["Bulan"].tolist()
+            last_actual = float(y_hist.iloc[-1])
+            bridge_x = [x_hist_labels[-1]] + fc_df[col_time_name].tolist()
             bridge_y = [last_actual] + fc_df["Prediksi"].tolist()
 
             fig_fc.add_trace(
                 go.Scatter(
-                    x=fc_df["Bulan"].tolist() + fc_df["Bulan"].tolist()[::-1],
+                    x=fc_df[col_time_name].tolist() + fc_df[col_time_name].tolist()[::-1],
                     y=fc_df["Batas Atas"].tolist() + fc_df["Batas Bawah"].tolist()[::-1],
                     fill="toself",
                     fillcolor="rgba(244, 63, 94, 0.14)",
@@ -797,12 +916,10 @@ def main() -> None:
                 go.Scatter(
                     x=bridge_x,
                     y=bridge_y,
-                    mode="lines+markers+text",
-                    name="Prediksi SARIMA",
+                    mode="lines+markers",
+                    name=f"Prediksi ({model_choice})",
                     line=dict(color="#f43f5e", width=3, dash="dash"),
-                    marker=dict(size=9, symbol="diamond", color="#f43f5e"),
-                    text=[""] + [f"{v:.1f}" if is_omzet else f"{v:,.0f}" for v in fc_df["Prediksi"]],
-                    textposition="top center",
+                    marker=dict(size=8, symbol="diamond", color="#f43f5e"),
                 )
             )
             fig_fc.update_layout(
@@ -819,7 +936,9 @@ def main() -> None:
             display_fc = fc_df.copy()
             for col in ("Prediksi", "Batas Bawah", "Batas Atas"):
                 display_fc[col] = display_fc[col].map(
-                    (lambda v: f"Rp {v:.2f} Jt") if is_omzet else (lambda v: f"{v:,.0f}".replace(",", "."))
+                    (lambda v: f"Rp {v:.2f} Jt")
+                    if is_omzet
+                    else (lambda v: f"{v:,.0f}".replace(",", "."))
                 )
             st.dataframe(display_fc, hide_index=True, width="stretch")
 

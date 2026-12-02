@@ -54,6 +54,7 @@ function runKimballETL() {
     const martHeaders = [
       "ID Fakta",
       "ID Waktu",
+      "Tanggal",
       "Tahun",
       "Bulan",
       "ID Produk",
@@ -117,9 +118,16 @@ function runKimballETL() {
           reasons.join("; ")
         ]);
       } else {
+        const rawTanggal = row["Tanggal"] || dimW["Tanggal"] || "";
+        const tanggalStr =
+          rawTanggal instanceof Date
+            ? Utilities.formatDate(rawTanggal, "Asia/Jakarta", "yyyy-MM-dd")
+            : String(rawTanggal).trim();
+
         validRows.push([
           idFakta,
           idWaktu,
+          tanggalStr,
           Number(dimW["Tahun"]),
           String(dimW["Bulan"]).trim(),
           idProduk,
