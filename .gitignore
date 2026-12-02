@@ -1,0 +1,10 @@
+# Secrets & Clasp credentials (NEVER commit)
+.streamlit/secrets.toml
+gas/.clasp.json
+.clasprc.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
